@@ -1,0 +1,32 @@
+{
+  "format": "evidence-bundle/1",
+  "id": "0885f0e1-46b6-4d4e-a3cf-45c4aaede927",
+  "created": "2026-12-01T15:04:00Z",
+  "collector": "Example Corp compliance pipeline",
+  "description": "Quarterly access review of the production AWS account",
+  "ksis": [
+    "KSI-IAM-ELP"
+  ],
+  "controls": [
+    "AC-2",
+    "AC-6"
+  ],
+  "generator": "evidence-bundle 0.1.0",
+  "files": [
+    {
+      "path": "access-review.csv",
+      "size": 365,
+      "sha256": "9209c9223334d83fe99fca8e489d4765b2cdd057a4c77ce07fbfb1597cbc7d1c"
+    },
+    {
+      "path": "aws/credential-report.csv",
+      "size": 531,
+      "sha256": "7f348a6aa1fc542bb8b124f00dbdaa81bdd9ed92496f204bc7d4b720c640b98b"
+    },
+    {
+      "path": "reviewer-notes.md",
+      "size": 248,
+      "sha256": "1705ada7aaeae8a216a7cd60117df4ce010f3fb61b50e90ebd1a3dd938ec3a04"
+    }
+  ]
+}

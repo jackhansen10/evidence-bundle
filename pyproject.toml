@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evidence-bundle"
+dynamic = ["version"]
+description = "Seal compliance evidence with SHA-256 hashes and verify later that nothing changed."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Jack Hansen" }]
+keywords = ["compliance", "grc", "audit", "evidence", "sha256", "fedramp", "oscal"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Security",
+  "Topic :: System :: Archiving",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/jackhansen10/evidence-bundle"
+Issues = "https://github.com/jackhansen10/evidence-bundle/issues"
+
+[project.scripts]
+evidence-bundle = "evidence_bundle.cli:main"
+
+[dependency-groups]
+dev = ["mypy>=1.10", "pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.version]
+path = "src/evidence_bundle/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/.github"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT", "C4", "RET"]

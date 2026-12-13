@@ -1,0 +1,121 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from evidence_bundle.cli import main
+from evidence_bundle.manifest import MANIFEST_NAME, sha256
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str | Path) -> tuple[int, str, str]:
+    code = main([str(arg) for arg in args])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_seal_then_verify(capsys: pytest.CaptureFixture[str], evidence: Path) -> None:
+    code, out, _ = run(capsys, "seal", evidence, "--ksi", "KSI-IAM-APM", "--control", "AC-2")
+    digest = sha256((evidence / MANIFEST_NAME).read_bytes())
+    assert code == 0
+    assert out == f"Sealed 3 files (1.1 kB) in {evidence}.\nManifest SHA-256: {digest}\n"
+
+    code, out, _ = run(capsys, "verify", evidence, "--expect", digest)
+    assert code == 0
+    assert out == f"Verified 3 files (1.1 kB) in {evidence}.\nManifest SHA-256: {digest}\n"
+
+
+def test_verify_failure(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    (bundle / "aws/iam-users.json").unlink()
+    code, out, _ = run(capsys, "verify", bundle)
+    assert code == 1
+    assert out == (
+        "missing     aws/iam-users.json: Listed in the manifest but not found.\n"
+        f"{bundle} failed verification: 1 problem.\n"
+    )
+
+
+def test_verify_json(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    (bundle / "extra.txt").write_text("x")
+    code, out, _ = run(capsys, "verify", bundle, "--format", "json")
+    report = json.loads(out)
+    assert code == 1
+    assert report["verified"] is False
+    assert report["files"] == 3
+    assert report["problems"] == [
+        {"kind": "extra", "path": "extra.txt", "message": "Not listed in the manifest."}
+    ]
+
+
+def test_pack_and_verify_the_archive(
+    capsys: pytest.CaptureFixture[str], bundle: Path, tmp_path: Path
+) -> None:
+    archive = tmp_path / "bundle.tar.gz"
+    code, out, _ = run(capsys, "pack", bundle, "-o", archive)
+    assert code == 0
+    assert out.startswith(f"Packed 3 files (1.1 kB) from {bundle} into {archive}.\n")
+    assert run(capsys, "verify", archive)[0] == 0
+
+
+def test_pack_failure_goes_to_stderr(
+    capsys: pytest.CaptureFixture[str], bundle: Path, tmp_path: Path
+) -> None:
+    (bundle / "access-review.csv").write_text("changed")
+    code, out, err = run(capsys, "pack", bundle, "-o", tmp_path / "bundle.tar.gz")
+    assert code == 1
+    assert out == ""
+    assert "changed     access-review.csv:" in err
+
+
+def test_show(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    code, out, _ = run(capsys, "show", bundle)
+    assert code == 0
+    assert "Sealed:           2026-11-30T16:20:00Z\n" in out
+    assert "KSIs:             KSI-IAM-APM\n" in out
+    assert "Files:            3 (1.1 kB)\n" in out
+    assert out.endswith("   1.0 kB  screenshots/mfa-policy.png\n")
+
+
+def test_export_fedramp(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    code, out, _ = run(
+        capsys, "export", bundle, "--format", "fedramp", "--location", "https://example.com/b.tgz"
+    )
+    assert code == 0
+    assert json.loads(out)["evidenceLocation"] == "https://example.com/b.tgz"
+
+
+def test_export_fedramp_needs_a_location(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    code, _, err = run(capsys, "export", bundle, "--format", "fedramp")
+    assert code == 2
+    assert "needs --location" in err
+
+
+def test_export_refuses_a_bundle_that_does_not_verify(
+    capsys: pytest.CaptureFixture[str], bundle: Path
+) -> None:
+    (bundle / "access-review.csv").unlink()
+    code, out, err = run(capsys, "export", bundle, "--format", "oscal")
+    assert code == 1
+    assert out == ""
+    assert "failed verification" in err
+
+
+def test_errors_exit_two(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    code, _, err = run(capsys, "seal", bundle)
+    assert code == 2
+    assert err.startswith("evidence-bundle: error: ")
+    assert "already sealed" in err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["seal", "no-such-directory"],
+        ["seal", ".", "--ksi", "iam-apm"],
+        ["verify", "no-such-bundle"],
+        ["export", ".", "--format", "fedramp", "--location", "example.com/b.tgz"],
+    ],
+)
+def test_usage_errors_exit_two(args: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2

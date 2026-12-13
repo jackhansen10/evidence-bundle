@@ -1,0 +1,3 @@
+# The example bundle is checked by SHA-256, so its files must reach every checkout
+# byte for byte.
+examples/** -text

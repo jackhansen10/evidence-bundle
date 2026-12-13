@@ -1,0 +1,5 @@
+account,user,role,last_used,reviewer,decision,decided_on
+production,alice.nguyen,AdministratorAccess,2026-11-28,priya.shah,keep,2026-11-30
+production,ben.okafor,ReadOnlyAccess,2026-11-29,priya.shah,keep,2026-11-30
+production,carlos.reyes,PowerUserAccess,2026-08-02,priya.shah,remove,2026-11-30
+production,deploy-bot,DeployRole,2026-11-30,priya.shah,keep,2026-11-30
