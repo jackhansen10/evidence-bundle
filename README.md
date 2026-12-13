@@ -12,8 +12,8 @@ for the whole bundle. Record that hash somewhere the evidence can't change it, a
 anyone can confirm the bundle is intact with one command, or with `sha256sum` if they'd
 rather not install anything.
 
-It has no dependencies beyond Python, and works on a directory or on a tar archive of
-one.
+It has no dependencies beyond Python, and works on a directory or on a tar or zip
+archive of one.
 
 ## Quick start
 
@@ -116,10 +116,12 @@ file dated to when the bundle was sealed, so packing the same bundle twice gives
 same archive. The manifest digest is still the bundle's identity: it stays the same if
 the bundle is repacked or compressed differently, and the archive's hash doesn't.
 
-`verify`, `show` and `export` read archives directly, in a single pass, without
-extracting anything. An archive you made yourself with `tar -czf bundle.tar.gz bundle/`
-works too, as do `.tar`, `.tar.bz2` and `.tar.xz`. Links, duplicate entries and paths
-that would land outside the bundle when extracted are all reported as problems.
+`verify`, `show` and `export` read archives directly, without extracting anything.
+An archive you made yourself with `tar -czf bundle.tar.gz bundle/` works too, as do
+`.tar`, `.tar.bz2` and `.tar.xz`, and a `.zip` of the bundle's folder, such as one
+from Finder's Compress or a shared drive's folder download. Links, duplicate entries
+and paths that would land outside the bundle when extracted are all reported as
+problems. A password-protected zip has to be unzipped first.
 
 ## Checking a bundle without this tool
 

@@ -99,10 +99,12 @@ A directory that matches is excluded with everything in it.
 
 ## Archives
 
-A bundle can be stored as a tar archive, compressed or not. The manifest is at the top
-of the archive or inside a single top-level directory, and the bundle is everything
-alongside it. Entries for directories are allowed; links and other special entries are
-not. Names are read with any leading `./` removed, and must not appear twice.
+A bundle can be stored as a tar archive, compressed or not, or as a zip archive. The
+manifest is at the top of the archive or inside a single top-level directory, and the
+bundle is everything alongside it. Entries for directories are allowed; links and
+other special entries are not. Names are read with any leading `./` removed, and must
+not appear twice. In a zip, a backslash in a name is read as `/`, and the AppleDouble
+files (`._` names) that Finder adds under a top-level `__MACOSX` directory are ignored.
 
 `evidence-bundle pack` writes the manifest first, then the files in manifest order, in
 PAX format, with mode 0644, owner and group 0 with no names, and every timestamp set to
