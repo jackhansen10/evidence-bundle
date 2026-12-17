@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from .manifest import MANIFEST_NAME, FileEntry, Manifest
 from .model import BundleError, Kind, Problem, Result, check_manifest, compare
-from .tree import hash_file, scan
+from .tree import hash_file, name_clashes, scan
 
 
 def seal(
@@ -36,6 +36,18 @@ def seal(
         raise BundleError("\n".join([f"{root} has entries a bundle can't hold:", *lines]))
     if not tree.files:
         raise BundleError(f"{root} has no files to seal.")
+    clashes = name_clashes([MANIFEST_NAME, *tree.files])
+    if clashes:
+        lines = [f"  {', '.join(group)}" for group in clashes]
+        raise BundleError(
+            "\n".join(
+                [
+                    f"{root} has names that macOS or Windows would treat as the same file:",
+                    *lines,
+                    "Rename or exclude them so the bundle can be copied to any system intact.",
+                ]
+            )
+        )
 
     entries = []
     for path, file in tree.files.items():

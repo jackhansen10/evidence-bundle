@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from evidence_bundle.directory import seal, verify_directory
 from evidence_bundle.manifest import MANIFEST_NAME, sha256
 from evidence_bundle.model import BundleError, Kind, Problem
+from evidence_bundle.tree import name_clashes
 
 from .conftest import EVIDENCE, SEALED_AT, symlink_or_skip
 
@@ -112,6 +114,43 @@ def test_manifest_that_is_a_symbolic_link_fails(bundle: Path, tmp_path: Path) ->
 def test_seal_refuses_an_empty_directory(tmp_path: Path) -> None:
     with pytest.raises(BundleError, match="has no files to seal"):
         seal(tmp_path)
+
+
+def add_case_variant(evidence: Path) -> None:
+    """Add Access-Review.csv beside access-review.csv, or skip where the two would be one file."""
+    (evidence / "Access-Review.csv").write_text("copy")
+    if "Access-Review.csv" not in os.listdir(evidence):
+        pytest.skip("this file system doesn't tell names apart by case")
+
+
+def test_seal_refuses_names_that_differ_only_in_case(evidence: Path) -> None:
+    add_case_variant(evidence)
+    with pytest.raises(BundleError, match=r"Access-Review\.csv, access-review\.csv"):
+        seal(evidence)
+    assert not (evidence / MANIFEST_NAME).exists()
+
+
+def test_clashing_names_can_be_excluded(evidence: Path) -> None:
+    add_case_variant(evidence)
+    manifest, _ = seal(evidence, exclude=["Access-Review.csv"])
+    assert [entry.path for entry in manifest.files] == sorted(EVIDENCE)
+
+
+def test_name_clashes() -> None:
+    assert name_clashes(["a.csv", "b.csv", "aws/a.csv"]) == []
+    assert name_clashes(["Report.csv", "report.csv", "REPORT.CSV"]) == [
+        ["REPORT.CSV", "Report.csv", "report.csv"]
+    ]
+    # The manifest is listed alongside the evidence, so a file can't shadow it.
+    assert name_clashes(["manifest.json", "Manifest.json"]) == [["Manifest.json", "manifest.json"]]
+    # Composed and decomposed forms of the same name.
+    composed, decomposed = "caf\u00e9.txt", "cafe\u0301.txt"
+    assert name_clashes([composed, decomposed]) == [[decomposed, composed]]
+
+
+def test_name_clashes_reports_clashing_directories_once() -> None:
+    paths = ["AWS/users.json", "aws/users.json", "aws/roles.json", "aws/Roles.json"]
+    assert name_clashes(paths) == [["AWS", "aws"], ["aws/Roles.json", "aws/roles.json"]]
 
 
 def test_excluded_files_are_left_out_and_ignored_later(evidence: Path) -> None:
