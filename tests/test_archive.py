@@ -1,6 +1,7 @@
 import io
 import os
 import stat
+import sys
 import tarfile
 import threading
 import zipfile
@@ -296,8 +297,9 @@ def test_only_apple_double_files_are_skipped_under_macosx(bundle: Path, tmp_path
     ]
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 def test_archive_can_be_read_from_a_pipe(bundle: Path, tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no named pipes")
     archive = tmp_path / "bundle.tar.gz"
     pack(bundle, archive)
     pipe = tmp_path / "pipe"
