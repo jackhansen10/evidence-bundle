@@ -12,8 +12,8 @@ from . import __version__
 from .archive import pack, read_archive_manifest, verify_archive
 from .directory import read_manifest, seal, verify_directory
 from .export import FEDRAMP_EVIDENCE_TYPES, fedramp_evidence, oscal_back_matter
-from .manifest import Manifest, ManifestError, format_time, is_ksi_id, sha256
-from .model import BundleError, Result
+from .manifest import Manifest, ManifestError, format_time, is_ksi_id, is_sha256, sha256
+from .model import BundleError, Result, normalize_digest
 
 EXIT_OK, EXIT_FAILED, EXIT_ERROR = 0, 1, 2
 
@@ -230,6 +230,7 @@ def _parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("bundle", type=_existing, metavar="BUNDLE")
     verify_parser.add_argument(
         "--expect",
+        type=_digest,
         metavar="SHA256",
         help="the manifest SHA-256 you recorded when the bundle was sealed",
     )
@@ -311,6 +312,15 @@ def _ksi_id(value: str) -> str:
     if not is_ksi_id(value):
         raise argparse.ArgumentTypeError(f"{value!r} is not a KSI ID, such as KSI-IAM-APM")
     return value
+
+
+def _digest(value: str) -> str:
+    # Caught here so a mistyped digest exits 2, not 1: a CI job should be able to tell
+    # "the bundle changed" from "the check was never run".
+    digest = normalize_digest(value)
+    if not is_sha256(digest):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a SHA-256 digest of 64 hex digits")
+    return digest
 
 
 def _non_empty(value: str) -> str:

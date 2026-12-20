@@ -54,8 +54,8 @@ access-review-2026-11 failed verification: 3 problems.
 ```
 
 The exit code is 0 when the bundle verifies, 1 when it doesn't, and 2 when the command
-couldn't run, such as when the directory is already sealed. `--format json` gives the
-result as JSON.
+couldn't run, such as when the directory is already sealed or `--expect` isn't a
+SHA-256 digest. `--format json` gives the result as JSON.
 
 [`examples/access-review-2026-11`](examples/access-review-2026-11) is a sealed bundle
 you can try the commands on.
