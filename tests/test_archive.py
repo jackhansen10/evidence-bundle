@@ -216,6 +216,7 @@ def test_zip_links_duplicates_and_escaping_paths_are_reported(bundle: Path, tmp_
         with pytest.warns(UserWarning, match="Duplicate name"):
             zipped.writestr("access-review.csv", b"second copy")
         link = zipfile.ZipInfo("passwd")
+        link.create_system = 3  # Unix, so the mode bits count wherever the test runs
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
         zipped.writestr(link, "/etc/passwd")
         zipped.writestr("../outside.txt", b"escape")
