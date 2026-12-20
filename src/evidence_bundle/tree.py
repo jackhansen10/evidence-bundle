@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Sequence
+import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -66,6 +67,28 @@ def is_excluded(path: str, patterns: Sequence[str]) -> bool:
         if any(fnmatchcase(ancestor if "/" in pattern else name, pattern) for pattern in patterns):
             return True
     return False
+
+
+def name_clashes(paths: Iterable[str]) -> list[list[str]]:
+    """Groups of paths that differ only in case or Unicode normalization.
+
+    macOS treats such names as the same file by default, and Windows does for case, so
+    copying a bundle that holds both onto either leaves a single file behind. When two directories
+    clash, only the directories are reported, not every path under them.
+    """
+    groups: dict[str, set[str]] = {}
+    for path in paths:
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            groups.setdefault(unicodedata.normalize("NFC", prefix).lower(), set()).add(prefix)
+
+    clashes = []
+    for group in groups.values():
+        parents = {path.rpartition("/")[0] for path in group}
+        if len(group) > 1 and len(parents) == 1:
+            clashes.append(sorted(group))
+    return sorted(clashes)
 
 
 def hash_stream(stream: IO[bytes]) -> tuple[str, int]:

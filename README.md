@@ -90,6 +90,10 @@ doesn't fail the bundle.
 Symbolic links are refused rather than followed, since what a link points to can
 change without the bundle changing. Copy the file in instead.
 
+`seal` also refuses names that differ only in case, such as `Report.csv` and
+`report.csv`. Linux keeps them apart, but macOS and Windows treat them as one file, so
+the bundle would fail verification as soon as someone copied it there.
+
 ## What a passing check tells you
 
 The manifest lists the SHA-256 of every file, so the SHA-256 of the manifest, the
