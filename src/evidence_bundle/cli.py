@@ -223,7 +223,7 @@ def _parser() -> argparse.ArgumentParser:
         help="check a bundle against its manifest",
         description=(
             "Check that every file in the manifest is present and unchanged, and that "
-            "nothing was added. BUNDLE is a sealed directory or a tar archive of one."
+            "nothing was added. BUNDLE is a sealed directory or a tar or zip archive of one."
         ),
     )
     verify_parser.set_defaults(command=_verify)

@@ -1,5 +1,10 @@
 import io
+import os
+import stat
+import sys
 import tarfile
+import threading
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -12,6 +17,10 @@ from evidence_bundle.model import BundleError, Kind, Problem
 from .conftest import EVIDENCE
 
 NOT_FOUND = "Listed in the manifest but not found."
+
+# Offsets into a zip central directory record, and a compression method zipfile lacks.
+_FLAGS, _METHOD = 8, 10
+_DEFLATE64 = 9
 
 
 def test_packed_bundle_verifies(bundle: Path, tmp_path: Path) -> None:
@@ -163,6 +172,169 @@ def test_file_that_is_not_an_archive_fails(tmp_path: Path) -> None:
     path = tmp_path / "notes.txt"
     path.write_text("just text")
     assert [problem.kind for problem in verify_archive(path).problems] == [Kind.ARCHIVE]
+
+
+def test_zipped_bundle_verifies(bundle: Path, tmp_path: Path) -> None:
+    """Zipped with its folder, and with the __MACOSX metadata Finder adds."""
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
+        for path in sorted(bundle.rglob("*")):
+            zipped.write(path, f"{bundle.name}/{path.relative_to(bundle).as_posix()}")
+        zipped.writestr(f"__MACOSX/{bundle.name}/._access-review.csv", b"resource fork")
+
+    result = verify_archive(archive)
+    assert result.ok
+    assert result.manifest_sha256 == sha256((bundle / MANIFEST_NAME).read_bytes())
+    assert read_archive_manifest(archive) == (bundle / MANIFEST_NAME).read_bytes()
+
+
+def test_tampered_zip_fails(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "tampered.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sorted(bundle.rglob("*")):
+            name = path.relative_to(bundle).as_posix()
+            if path.is_file() and name != "screenshots/mfa-policy.png":
+                data = b"forged" if name == "access-review.csv" else path.read_bytes()
+                zipped.writestr(name, data)
+        zipped.writestr("aws/extra.json", b"{}")
+    sealed_size = len(EVIDENCE["access-review.csv"])
+
+    assert verify_archive(archive).problems == [
+        Problem(
+            Kind.CHANGED, f"Size is 6 bytes; the manifest says {sealed_size}.", "access-review.csv"
+        ),
+        Problem(Kind.MISSING, NOT_FOUND, "screenshots/mfa-policy.png"),
+        Problem(Kind.EXTRA, "Not listed in the manifest.", "aws/extra.json"),
+    ]
+
+
+def test_zip_links_duplicates_and_escaping_paths_are_reported(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "hostile.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sorted(bundle.rglob("*")):
+            if path.is_file():
+                zipped.write(path, path.relative_to(bundle).as_posix())
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            zipped.writestr("access-review.csv", b"second copy")
+        link = zipfile.ZipInfo("passwd")
+        link.create_system = 3  # Unix, so the mode bits count wherever the test runs
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zipped.writestr(link, "/etc/passwd")
+        zipped.writestr("../outside.txt", b"escape")
+
+    problems = verify_archive(archive).problems
+    assert {(problem.kind, problem.path, problem.message) for problem in problems} == {
+        (
+            Kind.UNSUPPORTED,
+            "access-review.csv",
+            "Can't be in a bundle because it appears more than once in the archive.",
+        ),
+        (Kind.UNSUPPORTED, "passwd", "Can't be in a bundle because it is a symbolic link."),
+        (
+            Kind.UNSUPPORTED,
+            "../outside.txt",
+            """Can't be in a bundle because the path has an empty, "." or ".." segment.""",
+        ),
+    }
+
+
+def test_encrypted_zip_fails(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "encrypted.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.write(bundle / MANIFEST_NAME, MANIFEST_NAME)
+        zipped.writestr("access-review.csv", b"ciphertext")
+    _edit_central_record(archive, "access-review.csv", _FLAGS, 0x1)
+
+    assert verify_archive(archive).problems == [
+        Problem(
+            Kind.ARCHIVE,
+            "The archive can't be read: it is password-protected. "
+            "Unzip it with the password and verify the folder.",
+        )
+    ]
+
+
+def test_zip_python_cannot_decompress_fails(bundle: Path, tmp_path: Path) -> None:
+    """Windows Explorer zips large files with Deflate64, which zipfile can't decompress."""
+    archive = tmp_path / "deflate64.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sorted(bundle.rglob("*")):
+            if path.is_file():
+                zipped.write(path, path.relative_to(bundle).as_posix())
+    _edit_central_record(archive, "access-review.csv", _METHOD, _DEFLATE64)
+
+    assert verify_archive(archive).problems == [
+        Problem(
+            Kind.ARCHIVE,
+            "The archive can't be read: "
+            "access-review.csv is compressed with a method Python can't read.",
+        )
+    ]
+
+
+def test_zip_with_backslash_separators_verifies(bundle: Path, tmp_path: Path) -> None:
+    """Older Windows tools, such as PowerShell 5's Compress-Archive, write backslashes."""
+    archive = tmp_path / "powershell.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sorted(bundle.rglob("*")):
+            if path.is_file():
+                name = f"{bundle.name}/{path.relative_to(bundle).as_posix()}"
+                zipped.writestr(name.replace("/", "\\"), path.read_bytes())
+    assert verify_archive(archive).ok
+
+
+def test_only_apple_double_files_are_skipped_under_macosx(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.write(bundle / MANIFEST_NAME, MANIFEST_NAME)
+        for name, data in EVIDENCE.items():
+            zipped.writestr(name, data)
+        zipped.writestr("__MACOSX/._access-review.csv", b"resource fork")
+        zipped.writestr("__MACOSX/payload.exe", b"not metadata")
+
+    assert verify_archive(archive).problems == [
+        Problem(Kind.EXTRA, "Not listed in the manifest.", "__MACOSX/payload.exe")
+    ]
+
+
+def test_archive_can_be_read_from_a_pipe(bundle: Path, tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no named pipes")
+    archive = tmp_path / "bundle.tar.gz"
+    pack(bundle, archive)
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    writer = threading.Thread(target=lambda: pipe.write_bytes(archive.read_bytes()))
+    writer.start()
+    try:
+        assert verify_archive(pipe).ok
+    finally:
+        writer.join()
+
+
+def test_damaged_zip_fails(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.write(bundle / MANIFEST_NAME, MANIFEST_NAME)
+    truncated = tmp_path / "truncated.zip"
+    truncated.write_bytes(archive.read_bytes()[:-30])
+
+    result = verify_archive(truncated)
+    assert [problem.kind for problem in result.problems] == [Kind.ARCHIVE]
+
+
+def _edit_central_record(archive: Path, name: str, offset: int, value: int) -> None:
+    """Set one byte of an entry's central directory record, to write what zipfile won't.
+
+    zipfile lists entries from these records. Their fields are little-endian, so
+    `offset` points at a field's low byte.
+    """
+    data = bytearray(archive.read_bytes())
+    # The first copy of the name after the central directory starts is the name field
+    # of the entry's record there, 46 bytes in.
+    record = data.index(name.encode(), data.index(b"PK\x01\x02")) - 46
+    data[record + offset] = value
+    archive.write_bytes(data)
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:

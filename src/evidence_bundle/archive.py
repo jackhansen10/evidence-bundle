@@ -1,6 +1,6 @@
 """Packing a sealed bundle into a reproducible .tar.gz, and verifying an archive in place.
 
-Archives are read in one streaming pass and never extracted, so a hostile archive
+Archives, tar or zip, are read in one pass and never extracted, so a hostile archive
 can't write anywhere and a large one doesn't need disk space to check.
 """
 
@@ -10,11 +10,15 @@ import gzip
 import hashlib
 import io
 import os
+import stat
 import tarfile
 import uuid
+import zipfile
+import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO, NamedTuple
 
 from .directory import read_manifest, verify_directory
 from .manifest import MANIFEST_NAME, path_problem, sha256
@@ -24,6 +28,13 @@ from .tree import hash_stream, is_excluded
 # Real manifests are a few hundred bytes per file. Anything bigger isn't one, and isn't
 # worth reading into memory to find out.
 _MANIFEST_LIMIT = 64 << 20
+
+# A zip's local file header, or the end record that is all an empty zip holds.
+_ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
+
+_MACOS_METADATA = "__MACOSX"
+
+_READ_ERRORS = (tarfile.TarError, zipfile.BadZipFile, zlib.error, OSError, EOFError)
 
 
 def pack(root: Path, out: Path, *, overwrite: bool = False) -> Result:
@@ -78,10 +89,10 @@ def pack(root: Path, out: Path, *, overwrite: bool = False) -> Result:
 
 
 def verify_archive(path: Path, *, expect: str | None = None) -> Result:
-    """Check a tar archive of a bundle against its manifest without extracting it."""
+    """Check a tar or zip archive of a bundle against its manifest without extracting it."""
     try:
         contents = _read(path)
-    except (tarfile.TarError, OSError, EOFError) as exc:
+    except _READ_ERRORS as exc:
         return Result(problems=[Problem(Kind.ARCHIVE, f"The archive can't be read: {exc}.")])
 
     result = check_manifest(contents.manifest, expect)
@@ -105,7 +116,7 @@ def verify_archive(path: Path, *, expect: str | None = None) -> Result:
 def read_archive_manifest(path: Path) -> bytes:
     try:
         contents = _read(path)
-    except (tarfile.TarError, OSError, EOFError) as exc:
+    except _READ_ERRORS as exc:
         raise BundleError(f"{path} can't be read: {exc}") from None
     if contents.manifest is None:
         raise BundleError(f"{path} has no {MANIFEST_NAME}, so it isn't a sealed bundle.")
@@ -124,7 +135,7 @@ def _read(path: Path) -> _Contents:
     """Hash every member of the archive in one pass and work out where the bundle is.
 
     The manifest is at the top level or inside a single top-level directory, which is
-    how both `pack` and `tar -czf bundle.tar.gz bundle/` lay it out.
+    how `pack`, `tar -czf bundle.tar.gz bundle/` and zipping a folder all lay it out.
     """
     files: dict[str, tuple[str, int]] = {}
     manifests: dict[str, bytes] = {}
@@ -133,31 +144,27 @@ def _read(path: Path) -> _Contents:
     invalid: dict[str, str] = {}
     names: set[str] = set()
 
-    with tarfile.open(path, "r|*") as tar:
-        for member in tar:
-            name = _normalize(member.name)
-            if not name:
-                continue
-            problem = path_problem(name)
-            if problem:
-                invalid[name] = problem
-                continue
-            if name in names:
-                unsupported[name] = "it appears more than once in the archive"
-                continue
-            names.add(name)
-            if member.isdir():
-                continue
-            if not member.isfile():
-                unsupported[name] = f"it is {_describe(member)}"
-                continue
-            stream = tar.extractfile(member)
-            assert stream is not None  # extractfile only returns None for non-files
-            if _could_be_manifest(name) and member.size <= _MANIFEST_LIMIT:
-                manifests[name] = data = stream.read()
-                files[name] = (sha256(data), len(data))
-            else:
-                files[name] = hash_stream(stream)
+    for member in _members(path):
+        name = _normalize(member.name)
+        if not name:
+            continue
+        problem = path_problem(name)
+        if problem:
+            invalid[name] = problem
+            continue
+        if name in names:
+            unsupported[name] = "it appears more than once in the archive"
+            continue
+        names.add(name)
+        if member.unsupported:
+            unsupported[name] = member.unsupported
+        elif member.stream is None:
+            continue  # A directory.
+        elif _could_be_manifest(name) and member.size <= _MANIFEST_LIMIT:
+            manifests[name] = data = member.stream.read()
+            files[name] = (sha256(data), len(data))
+        else:
+            files[name] = hash_stream(member.stream)
 
     contents = _Contents()
     prefix = _bundle_prefix(names, manifests)
@@ -173,6 +180,81 @@ def _read(path: Path) -> _Contents:
     }
     contents.unsupported.update(invalid)
     return contents
+
+
+class _Member(NamedTuple):
+    name: str
+    # None for directories and unsupported entries.
+    stream: IO[bytes] | None
+    size: int
+    unsupported: str | None = None
+
+
+def _members(path: Path) -> Iterator[_Member]:
+    """Yield the entries of a tar or zip archive in order, each open until the next.
+
+    The file is opened once, so a tar archive can still be read from a pipe.
+    """
+    with path.open("rb") as raw:
+        if raw.peek(4)[:4] in _ZIP_MAGIC:
+            yield from _zip_members(raw)
+        else:
+            yield from _tar_members(raw)
+
+
+def _tar_members(raw: BinaryIO) -> Iterator[_Member]:
+    with tarfile.open(fileobj=raw, mode="r|*") as tar:
+        for member in tar:
+            if member.isdir():
+                yield _Member(member.name, None, 0)
+            elif member.isfile():
+                yield _Member(member.name, tar.extractfile(member), member.size)
+            else:
+                yield _Member(member.name, None, 0, f"it is {_describe(member)}")
+
+
+def _zip_members(raw: BinaryIO) -> Iterator[_Member]:
+    with zipfile.ZipFile(raw) as archive:
+        for info in archive.infolist():
+            # zipfile turns backslashes into slashes only on Windows, and cuts names at
+            # a NUL. Older Windows tools write backslashes, so read them the same way
+            # everywhere, and leave a NUL in for path_problem to refuse.
+            name = info.orig_filename.replace("\\", "/")
+            if _is_macos_metadata(name):
+                continue
+            # Only zips made on Unix keep the file's mode, in the top 16 bits.
+            mode = info.external_attr >> 16 if info.create_system == 3 else 0
+            if name.endswith("/") or stat.S_ISDIR(mode):
+                yield _Member(name, None, 0)
+            elif stat.S_ISLNK(mode):
+                yield _Member(name, None, 0, "it is a symbolic link")
+            elif stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+                yield _Member(name, None, 0, "it is not a regular file or directory")
+            elif info.flag_bits & 0x1:
+                raise zipfile.BadZipFile(
+                    "it is password-protected. Unzip it with the password and verify the folder"
+                )
+            else:
+                try:
+                    stream = archive.open(info)
+                except (NotImplementedError, RuntimeError):
+                    # Windows Explorer uses Deflate64 for large files, which zipfile lacks.
+                    message = f"{name} is compressed with a method Python can't read"
+                    raise zipfile.BadZipFile(message) from None
+                with stream:
+                    yield _Member(name, stream, info.file_size)
+
+
+def _is_macos_metadata(name: str) -> bool:
+    """Whether `name` is an AppleDouble file that Finder's Compress adds under __MACOSX.
+
+    They carry resource forks and extended attributes. Anything else under __MACOSX is
+    treated like any other entry.
+    """
+    top, _, rest = name.partition("/")
+    if top != _MACOS_METADATA or path_problem(name.rstrip("/")):
+        return False
+    return not rest or name.endswith("/") or rest.rpartition("/")[2].startswith("._")
 
 
 def _bundle_prefix(names: set[str], manifests: dict[str, bytes]) -> str | None:
