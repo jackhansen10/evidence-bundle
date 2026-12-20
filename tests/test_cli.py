@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,35 @@ def test_seal_then_verify(capsys: pytest.CaptureFixture[str], evidence: Path) ->
     code, out, _ = run(capsys, "verify", evidence, "--expect", digest)
     assert code == 0
     assert out == f"Verified 3 files (1.1 kB) in {evidence}.\nManifest SHA-256: {digest}\n"
+
+
+def test_verify_accepts_a_prefixed_upper_case_digest(
+    capsys: pytest.CaptureFixture[str], bundle: Path
+) -> None:
+    digest = sha256((bundle / MANIFEST_NAME).read_bytes())
+    code, out, _ = run(capsys, "verify", bundle, "--expect", f"sha256:{digest.upper()}")
+    assert code == 0
+    assert out.endswith(f"Manifest SHA-256: {digest}\n")
+
+
+@pytest.mark.parametrize(
+    "mangle",
+    [
+        # Copied from an exported evidenceDescription, which ends the sentence after it.
+        lambda digest: f"{digest}.",
+        lambda digest: digest[:40],
+        lambda digest: digest[:63],
+        lambda digest: "",
+    ],
+)
+def test_verify_rejects_a_malformed_digest(
+    capsys: pytest.CaptureFixture[str], bundle: Path, mangle: Callable[[str], str]
+) -> None:
+    digest = sha256((bundle / MANIFEST_NAME).read_bytes())
+    with pytest.raises(SystemExit) as exc:
+        main(["verify", str(bundle), "--expect", mangle(digest)])
+    assert exc.value.code == 2
+    assert "is not a SHA-256 digest of 64 hex digits" in capsys.readouterr().err
 
 
 def test_verify_failure(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:

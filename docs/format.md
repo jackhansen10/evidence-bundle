@@ -70,6 +70,11 @@ Paths use `/` as the separator and are case-sensitive. A path is rejected if it:
 Together these keep every listed file inside the bundle on every platform. A manifest
 must not list the same path twice.
 
+evidence-bundle won't seal two paths that differ only in case or Unicode normalization,
+or a file that would be confused with `manifest.json` that way, because macOS treats
+such names as the same file by default, and Windows does for case. Readers don't have
+to reject a manifest that lists them.
+
 ## The manifest digest
 
 The manifest digest is the SHA-256 of the exact bytes of `manifest.json`. It is the

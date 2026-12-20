@@ -54,8 +54,8 @@ access-review-2026-11 failed verification: 3 problems.
 ```
 
 The exit code is 0 when the bundle verifies, 1 when it doesn't, and 2 when the command
-couldn't run, such as when the directory is already sealed. `--format json` gives the
-result as JSON.
+couldn't run, such as when the directory is already sealed or `--expect` isn't a
+SHA-256 digest. `--format json` gives the result as JSON.
 
 [`examples/access-review-2026-11`](examples/access-review-2026-11) is a sealed bundle
 you can try the commands on.
@@ -89,6 +89,10 @@ doesn't fail the bundle.
 
 Symbolic links are refused rather than followed, since what a link points to can
 change without the bundle changing. Copy the file in instead.
+
+`seal` also refuses names that differ only in case, such as `Report.csv` and
+`report.csv`. Linux keeps them apart, but macOS and Windows treat them as one file, so
+the bundle would fail verification as soon as someone copied it there.
 
 ## What a passing check tells you
 

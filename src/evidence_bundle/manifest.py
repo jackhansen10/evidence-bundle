@@ -115,6 +115,10 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def is_sha256(value: str) -> bool:
+    return _SHA256.fullmatch(value) is not None
+
+
 def is_ksi_id(value: str) -> bool:
     return _KSI.fullmatch(value) is not None
 
@@ -155,7 +159,7 @@ def _file_entry(index: int, item: object) -> FileEntry:
     # bool is a subclass of int, and true is not a size.
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise ManifestError(f"{where}.size is not a whole number of bytes")
-    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+    if not isinstance(digest, str) or not is_sha256(digest):
         raise ManifestError(f"{where}.sha256 is not 64 lower-case hex digits")
     return FileEntry(path, size, digest)
 
