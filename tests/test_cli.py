@@ -129,6 +129,38 @@ def test_export_refuses_a_bundle_that_does_not_verify(
     assert "failed verification" in err
 
 
+def test_export_with_the_recorded_digest(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
+    digest = sha256((bundle / MANIFEST_NAME).read_bytes())
+    code, out, _ = run(capsys, "export", bundle, "--format", "oscal", "--expect", digest)
+    assert code == 0
+    resources = json.loads(out)["back-matter"]["resources"]
+    assert resources[0]["rlinks"][0]["hashes"][0]["value"] == digest
+
+
+def test_export_refuses_a_bundle_sealed_again(
+    capsys: pytest.CaptureFixture[str], bundle: Path
+) -> None:
+    recorded = sha256((bundle / MANIFEST_NAME).read_bytes())
+    (bundle / "access-review.csv").write_bytes(b"user,role,reviewer,decision\n")
+    main(["seal", str(bundle), "--overwrite"])
+    capsys.readouterr()
+
+    code, out, err = run(
+        capsys,
+        "export",
+        bundle,
+        "--format",
+        "fedramp",
+        "--location",
+        "https://example.com/b.tgz",
+        "--expect",
+        recorded,
+    )
+    assert code == 1
+    assert out == ""
+    assert f"not the expected {recorded}" in err
+
+
 def test_errors_exit_two(capsys: pytest.CaptureFixture[str], bundle: Path) -> None:
     code, _, err = run(capsys, "seal", bundle)
     assert code == 2
@@ -143,6 +175,7 @@ def test_errors_exit_two(capsys: pytest.CaptureFixture[str], bundle: Path) -> No
         ["seal", ".", "--ksi", "iam-apm"],
         ["verify", "no-such-bundle"],
         ["export", ".", "--format", "fedramp", "--location", "example.com/b.tgz"],
+        ["export", ".", "--format", "oscal", "--expect", "not-a-digest"],
     ],
 )
 def test_usage_errors_exit_two(args: list[str]) -> None:

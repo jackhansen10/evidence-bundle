@@ -94,7 +94,7 @@ def _show(args: argparse.Namespace) -> int:
 
 
 def _export(args: argparse.Namespace) -> int:
-    result = _verify_bundle(args.bundle, None)
+    result = _verify_bundle(args.bundle, args.expect)
     if not result.ok:
         _print_failure(args.bundle, result, file=sys.stderr)
         return EXIT_FAILED
@@ -274,6 +274,12 @@ def _parser() -> argparse.ArgumentParser:
     export_parser.set_defaults(command=_export)
     export_parser.add_argument("bundle", type=_existing, metavar="BUNDLE")
     export_parser.add_argument("--format", choices=("oscal", "fedramp"), required=True)
+    export_parser.add_argument(
+        "--expect",
+        type=_digest,
+        metavar="SHA256",
+        help="refuse to export unless the manifest SHA-256 is this one",
+    )
     export_parser.add_argument(
         "--location",
         type=_uri,
