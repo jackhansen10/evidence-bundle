@@ -17,10 +17,10 @@ archive of one.
 
 ## Quick start
 
-Requires Python 3.11 or newer. It isn't on PyPI yet, so install it from GitHub:
+Requires Python 3.11 or newer. Install it from PyPI:
 
 ```console
-$ pipx install git+https://github.com/jackhansen10/evidence-bundle
+$ pipx install evidence-bundle
 ```
 
 Seal a directory once the evidence is in it:
