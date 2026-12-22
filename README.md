@@ -163,6 +163,10 @@ $ evidence-bundle export access-review-2026-11.tar.gz --format fedramp \
 }
 ```
 
+`export` takes `--expect` too. Give it the digest you recorded at sealing and it
+refuses a bundle that was sealed again since, rather than putting the new digest in the
+record without anyone noticing.
+
 [fedramp-lint](https://github.com/jackhansen10/fedramp-lint) checks the record once the
 entry is in it.
 
