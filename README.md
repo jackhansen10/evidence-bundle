@@ -182,12 +182,18 @@ relative to the bundle unless you pass `--href-base`.
 If your evidence lives in a repository, check it on every pull request:
 
 ```yaml
-- run: pipx install git+https://github.com/jackhansen10/evidence-bundle
+- run: pipx install evidence-bundle==0.1.0
 - run: |
+    status=0
     for bundle in evidence/*/; do
-      evidence-bundle verify "$bundle"
+      evidence-bundle verify "$bundle" || status=1
     done
+    exit "$status"
 ```
+
+Pin the version so the check only changes when you change it. GitHub Actions runs steps
+with `bash -e`, which would stop the loop at the first bundle that fails; collecting
+the exit status reports every broken bundle in one run.
 
 Bundles that are checked into git should be marked binary in `.gitattributes`
 (`evidence/** -text`), or line-ending conversion on Windows checkouts will change their
