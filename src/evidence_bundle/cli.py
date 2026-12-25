@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -9,13 +10,16 @@ from typing import TextIO
 from urllib.parse import urlsplit
 
 from . import __version__
-from .archive import pack, read_archive_manifest, verify_archive
+from .archive import Source, pack, read_archive_manifest, verify_archive
 from .directory import read_manifest, seal, verify_directory
 from .export import FEDRAMP_EVIDENCE_TYPES, fedramp_evidence, oscal_back_matter
 from .manifest import Manifest, ManifestError, format_time, is_ksi_id, is_sha256, sha256
 from .model import BundleError, Result, normalize_digest
 
 EXIT_OK, EXIT_FAILED, EXIT_ERROR = 0, 1, 2
+
+# A BUNDLE of "-" is an archive read from standard input.
+_STDIN = "-"
 
 Command = Callable[[argparse.Namespace], int]
 
@@ -51,7 +55,7 @@ def _verify(args: argparse.Namespace) -> int:
         print(json.dumps(_result_json(args.bundle, result), indent=2))
     elif result.ok:
         assert result.manifest is not None
-        print(f"Verified {_files(result.manifest)} in {args.bundle}.")
+        print(f"Verified {_files(result.manifest)} in {_display(args.bundle)}.")
         print(f"Manifest SHA-256: {result.manifest_sha256}")
     else:
         _print_failure(args.bundle, result)
@@ -70,8 +74,11 @@ def _pack(args: argparse.Namespace) -> int:
 
 
 def _show(args: argparse.Namespace) -> int:
-    path: Path = args.bundle
-    data = read_manifest(path) if path.is_dir() else read_archive_manifest(path)
+    source = _source(args.bundle)
+    if isinstance(source, Path) and source.is_dir():
+        data = read_manifest(source)
+    else:
+        data = read_archive_manifest(source)
     manifest = Manifest.from_bytes(data)
     details = [
         ("Bundle ID", manifest.id),
@@ -120,25 +127,42 @@ def _export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _verify_bundle(path: Path, expect: str | None) -> Result:
-    if path.is_dir():
-        return verify_directory(path, expect=expect)
-    return verify_archive(path, expect=expect)
+def _verify_bundle(bundle: str, expect: str | None) -> Result:
+    source = _source(bundle)
+    if isinstance(source, Path) and source.is_dir():
+        return verify_directory(source, expect=expect)
+    return verify_archive(source, expect=expect)
 
 
-def _print_failure(bundle: Path, result: Result, *, file: TextIO | None = None) -> None:
+def _source(bundle: str) -> Source:
+    if bundle != _STDIN:
+        return Path(bundle)
+    stream = sys.stdin.buffer
+    if not isinstance(stream, io.BufferedReader):
+        raise BundleError("Standard input can't be read as bytes.")
+    return stream
+
+
+def _display(bundle: str) -> str:
+    return "standard input" if bundle == _STDIN else bundle
+
+
+def _print_failure(bundle: str, result: Result, *, file: TextIO | None = None) -> None:
     out = file or sys.stdout
     for problem in result.problems:
         where = f"{problem.path}: " if problem.path else ""
         print(f"{problem.kind:<12}{where}{problem.message}", file=out)
     count = len(result.problems)
-    print(f"{bundle} failed verification: {count} problem{'' if count == 1 else 's'}.", file=out)
+    print(
+        f"{_display(bundle)} failed verification: {count} problem{'' if count == 1 else 's'}.",
+        file=out,
+    )
 
 
-def _result_json(bundle: Path, result: Result) -> dict[str, object]:
+def _result_json(bundle: str, result: Result) -> dict[str, object]:
     manifest = result.manifest
     return {
-        "bundle": str(bundle),
+        "bundle": bundle,
         "verified": result.ok,
         "bundleId": manifest.id if manifest else None,
         "manifestSha256": result.manifest_sha256,
@@ -223,11 +247,12 @@ def _parser() -> argparse.ArgumentParser:
         help="check a bundle against its manifest",
         description=(
             "Check that every file in the manifest is present and unchanged, and that "
-            "nothing was added. BUNDLE is a sealed directory or a tar or zip archive of one."
+            "nothing was added. BUNDLE is a sealed directory or a tar or zip archive of one, "
+            "or - to read a tar archive from standard input."
         ),
     )
     verify_parser.set_defaults(command=_verify)
-    verify_parser.add_argument("bundle", type=_existing, metavar="BUNDLE")
+    verify_parser.add_argument("bundle", type=_bundle, metavar="BUNDLE")
     verify_parser.add_argument(
         "--expect",
         type=_digest,
@@ -261,7 +286,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Print a bundle's manifest. This doesn't check the files; verify does.",
     )
     show_parser.set_defaults(command=_show)
-    show_parser.add_argument("bundle", type=_existing, metavar="BUNDLE")
+    show_parser.add_argument("bundle", type=_bundle, metavar="BUNDLE")
 
     export_parser = commands.add_parser(
         "export",
@@ -272,7 +297,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     export_parser.set_defaults(command=_export)
-    export_parser.add_argument("bundle", type=_existing, metavar="BUNDLE")
+    export_parser.add_argument("bundle", type=_bundle, metavar="BUNDLE")
     export_parser.add_argument("--format", choices=("oscal", "fedramp"), required=True)
     export_parser.add_argument(
         "--expect",
@@ -300,11 +325,10 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _existing(value: str) -> Path:
-    path = Path(value)
-    if not path.exists():
+def _bundle(value: str) -> str:
+    if value != _STDIN and not Path(value).exists():
         raise argparse.ArgumentTypeError(f"no such file or directory: {value}")
-    return path
+    return value
 
 
 def _directory(value: str) -> Path:

@@ -1,7 +1,8 @@
 """Packing a sealed bundle into a reproducible .tar.gz, and verifying an archive in place.
 
 Archives, tar or zip, are read in one pass and never extracted, so a hostile archive
-can't write anywhere and a large one doesn't need disk space to check.
+can't write anywhere and a large one doesn't need disk space to check. A tar archive
+can be read from a stream, such as a download piped to standard input.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 _MACOS_METADATA = "__MACOSX"
 
 _READ_ERRORS = (tarfile.TarError, zipfile.BadZipFile, zlib.error, OSError, EOFError)
+
+# An archive on disk, or one being read from a stream such as standard input.
+Source = Path | io.BufferedReader
 
 
 def pack(root: Path, out: Path, *, overwrite: bool = False) -> Result:
@@ -88,10 +92,10 @@ def pack(root: Path, out: Path, *, overwrite: bool = False) -> Result:
     return result
 
 
-def verify_archive(path: Path, *, expect: str | None = None) -> Result:
+def verify_archive(source: Source, *, expect: str | None = None) -> Result:
     """Check a tar or zip archive of a bundle against its manifest without extracting it."""
     try:
-        contents = _read(path)
+        contents = _read(source)
     except _READ_ERRORS as exc:
         return Result(problems=[Problem(Kind.ARCHIVE, f"The archive can't be read: {exc}.")])
 
@@ -113,13 +117,14 @@ def verify_archive(path: Path, *, expect: str | None = None) -> Result:
     return result
 
 
-def read_archive_manifest(path: Path) -> bytes:
+def read_archive_manifest(source: Source) -> bytes:
+    name = source if isinstance(source, Path) else "The archive"
     try:
-        contents = _read(path)
+        contents = _read(source)
     except _READ_ERRORS as exc:
-        raise BundleError(f"{path} can't be read: {exc}") from None
+        raise BundleError(f"{name} can't be read: {exc}") from None
     if contents.manifest is None:
-        raise BundleError(f"{path} has no {MANIFEST_NAME}, so it isn't a sealed bundle.")
+        raise BundleError(f"{name} has no {MANIFEST_NAME}, so it isn't a sealed bundle.")
     return contents.manifest
 
 
@@ -131,7 +136,7 @@ class _Contents:
     unsupported: dict[str, str] = field(default_factory=dict)
 
 
-def _read(path: Path) -> _Contents:
+def _read(source: Source) -> _Contents:
     """Hash every member of the archive in one pass and work out where the bundle is.
 
     The manifest is at the top level or inside a single top-level directory, which is
@@ -144,7 +149,7 @@ def _read(path: Path) -> _Contents:
     invalid: dict[str, str] = {}
     names: set[str] = set()
 
-    for member in _members(path):
+    for member in _members(source):
         name = _normalize(member.name)
         if not name:
             continue
@@ -190,16 +195,21 @@ class _Member(NamedTuple):
     unsupported: str | None = None
 
 
-def _members(path: Path) -> Iterator[_Member]:
+def _members(source: Source) -> Iterator[_Member]:
     """Yield the entries of a tar or zip archive in order, each open until the next.
 
-    The file is opened once, so a tar archive can still be read from a pipe.
+    A path is opened once, so a tar archive can still be read from a named pipe.
     """
-    with path.open("rb") as raw:
-        if raw.peek(4)[:4] in _ZIP_MAGIC:
-            yield from _zip_members(raw)
-        else:
-            yield from _tar_members(raw)
+    if isinstance(source, Path):
+        with source.open("rb") as raw:
+            yield from _members(raw)
+    elif source.peek(4)[:4] in _ZIP_MAGIC:
+        # The list of a zip's entries is at its end, so reading one means seeking.
+        if not source.seekable():
+            raise zipfile.BadZipFile("a zip archive can't be read from a pipe. Save it to a file")
+        yield from _zip_members(source)
+    else:
+        yield from _tar_members(source)
 
 
 def _tar_members(raw: BinaryIO) -> Iterator[_Member]:

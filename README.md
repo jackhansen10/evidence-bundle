@@ -127,6 +127,18 @@ from Finder's Compress or a shared drive's folder download. Links, duplicate ent
 and paths that would land outside the bundle when extracted are all reported as
 problems. A password-protected zip has to be unzipped first.
 
+Pass `-` as the bundle to read a tar archive from standard input, which checks a
+published bundle without saving it first:
+
+```console
+$ curl -fsSL https://trust.example.com/evidence/access-review-2026-11.tar.gz \
+    | evidence-bundle verify - \
+      --expect 03d10b678f13dca8b5c5a80e86ae2d12ce46c788d536b6657540f83b10e46715
+```
+
+A zip can't be read that way, since the list of its entries is at the end. Save it to
+a file, or redirect it with `< bundle.zip`.
+
 ## Checking a bundle without this tool
 
 The manifest is plain JSON, so a sealed directory can be checked with standard tools:
