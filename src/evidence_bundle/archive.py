@@ -205,11 +205,24 @@ def _members(source: Source) -> Iterator[_Member]:
             yield from _members(raw)
     elif source.peek(4)[:4] in _ZIP_MAGIC:
         # The list of a zip's entries is at its end, so reading one means seeking.
-        if not source.seekable():
+        if not _can_seek(source):
             raise zipfile.BadZipFile("a zip archive can't be read from a pipe. Save it to a file")
         yield from _zip_members(source)
     else:
         yield from _tar_members(source)
+
+
+def _can_seek(stream: io.BufferedReader) -> bool:
+    """Whether the stream can be read in any order, as a zip has to be.
+
+    Seeking a pipe on Windows doesn't fail, so seekable() is true for one there. A
+    stream backed by a file descriptor only counts if that is a regular file.
+    """
+    try:
+        fd = stream.fileno()
+    except OSError:  # A stream held in memory has no descriptor.
+        return stream.seekable()
+    return stream.seekable() and stat.S_ISREG(os.fstat(fd).st_mode)
 
 
 def _tar_members(raw: BinaryIO) -> Iterator[_Member]:

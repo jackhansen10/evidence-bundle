@@ -319,6 +319,9 @@ def test_zip_can_be_read_from_a_seekable_stream(bundle: Path, tmp_path: Path) ->
             zipped.write(path, path.relative_to(bundle).as_posix())
 
     assert verify_archive(io.BufferedReader(io.BytesIO(archive.read_bytes()))).ok
+    # A file redirected to standard input, as with `< bundle.zip`.
+    with archive.open("rb") as redirected:
+        assert verify_archive(redirected).ok
 
 
 def test_zip_cannot_be_read_from_a_pipe(bundle: Path, tmp_path: Path) -> None:
