@@ -38,6 +38,24 @@ def test_oscal_uuids_are_stable_and_unique(bundle: Path) -> None:
     assert len(set(uuids)) == len(uuids)
 
 
+def test_oscal_media_type_of_a_compressed_file_is_the_compression(tmp_path: Path) -> None:
+    for name in ("users.csv.gz", "audit.json.xz", "syslog.bz2", "config.tgz", "notes.txt.br"):
+        (tmp_path / name).write_bytes(b"")
+    manifest, data = seal(tmp_path, created=SEALED_AT)
+    resources = oscal_back_matter(manifest, sha256(data))["back-matter"]["resources"]
+
+    media_types = {
+        resource["title"]: resource["rlinks"][0].get("media-type") for resource in resources[1:]
+    }
+    assert media_types == {
+        "audit.json.xz": "application/x-xz",
+        "config.tgz": "application/gzip",
+        "notes.txt.br": None,
+        "syslog.bz2": "application/x-bzip2",
+        "users.csv.gz": "application/gzip",
+    }
+
+
 def test_oscal_links_can_be_absolute(tmp_path: Path) -> None:
     (tmp_path / "Q4 report.pdf").write_bytes(b"%PDF")
     manifest, data = seal(tmp_path, created=SEALED_AT)
