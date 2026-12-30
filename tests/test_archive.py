@@ -312,6 +312,37 @@ def test_archive_can_be_read_from_a_pipe(bundle: Path, tmp_path: Path) -> None:
         writer.join()
 
 
+def test_zip_can_be_read_from_a_seekable_stream(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sorted(bundle.rglob("*")):
+            zipped.write(path, path.relative_to(bundle).as_posix())
+
+    assert verify_archive(io.BufferedReader(io.BytesIO(archive.read_bytes()))).ok
+    # A file redirected to standard input, as with `< bundle.zip`.
+    with archive.open("rb") as redirected:
+        assert verify_archive(redirected).ok
+
+
+def test_zip_cannot_be_read_from_a_pipe(bundle: Path, tmp_path: Path) -> None:
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.write(bundle / MANIFEST_NAME, MANIFEST_NAME)
+    read_end, write_end = os.pipe()
+    with open(write_end, "wb") as writer:
+        writer.write(archive.read_bytes())
+    with open(read_end, "rb") as reader:
+        result = verify_archive(reader)
+
+    assert result.problems == [
+        Problem(
+            Kind.ARCHIVE,
+            "The archive can't be read: a zip archive can't be read from a pipe. "
+            "Save it to a file.",
+        )
+    ]
+
+
 def test_damaged_zip_fails(bundle: Path, tmp_path: Path) -> None:
     archive = tmp_path / "bundle.zip"
     with zipfile.ZipFile(archive, "w") as zipped:

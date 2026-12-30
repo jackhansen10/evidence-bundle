@@ -1,9 +1,11 @@
+import io
 import json
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from evidence_bundle.archive import pack
 from evidence_bundle.cli import main
 from evidence_bundle.manifest import MANIFEST_NAME, sha256
 
@@ -182,3 +184,38 @@ def test_usage_errors_exit_two(args: list[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(args)
     assert exc.value.code == 2
+
+
+def test_verify_and_export_read_an_archive_from_standard_input(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    bundle: Path,
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "bundle.tar.gz"
+    pack(bundle, archive)
+    digest = sha256((bundle / MANIFEST_NAME).read_bytes())
+
+    def stdin() -> None:
+        stream = io.BufferedReader(io.BytesIO(archive.read_bytes()))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(stream))
+
+    stdin()
+    code, out, _ = run(capsys, "verify", "-", "--expect", digest)
+    assert code == 0
+    assert out == f"Verified 3 files (1.1 kB) in standard input.\nManifest SHA-256: {digest}\n"
+
+    stdin()
+    location = "https://example.com/b.tgz"
+    code, out, _ = run(capsys, "export", "-", "--format", "fedramp", "--location", location)
+    assert code == 0
+    assert digest in json.loads(out)["evidenceDescription"]
+
+
+def test_empty_standard_input_fails(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BufferedReader(io.BytesIO(b""))))
+    code, out, _ = run(capsys, "verify", "-")
+    assert code == 1
+    assert out.endswith("standard input failed verification: 1 problem.\n")
